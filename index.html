@@ -770,6 +770,7 @@ input[type="file"]{max-width:100%;width:100%;overflow:hidden;text-overflow:ellip
   </div>
 
   <div class="app-body">
+    <div id="dist-global-aviso" style="display:none;margin-bottom:14px;padding:11px 14px;border-radius:8px;background:#fef3c7;border:1px solid #fde68a;color:#92400e;font-size:12.5px;font-weight:600;line-height:1.45"></div>
     <!-- KPIs -->
     <div class="kpi-grid" id="kpi-grid" style="grid-template-columns:1fr 1fr"></div>
 
@@ -1111,7 +1112,46 @@ let _configComisiones = {
   ],
   valor_punto: 200
 };
+window.FNC_DIST_RULES = {
+  aviso_activo: false,
+  aviso_texto: "",
+  pedido_minimo: 70000,
+  envio_propio_gratis_desde: 100000,
+  envio_nacional_gratis_desde: 150000,
+  flete_valor: 5000,
+  valor_punto: 200,
+  whatsapp_soporte: "573027048349"
+};
+async function cargarConfigDistribuidorasHostinger() {
+  try {
+    const res = await fetch('https://www.frescuranaturalcosmeticos.com/api/distribuidoras_config.php?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return false;
+    const d = await res.json();
+    if (!d || typeof d !== "object") return false;
+    Object.assign(window.FNC_DIST_RULES, d);
+    if (Array.isArray(d.tramos_comision) && d.tramos_comision.length >= 2) {
+      _configComisiones.tramos_comision = d.tramos_comision.map(t => ({ monto: Number(t.monto)||0, pct: Number(t.pct)||0 }));
+    }
+    if (d.valor_punto) _configComisiones.valor_punto = Number(d.valor_punto) || 200;
+    const avEl = document.getElementById("dist-global-aviso");
+    if (avEl) {
+      if (d.aviso_activo && String(d.aviso_texto || "").trim()) {
+        avEl.textContent = "📣 " + String(d.aviso_texto).trim();
+        avEl.style.display = "block";
+      } else {
+        avEl.style.display = "none";
+      }
+    }
+    if (d.whatsapp_soporte) {
+      const waClean = String(d.whatsapp_soporte).replace(/\D+/g, "");
+      if (waClean) document.querySelectorAll('a[href*="wa.me/"]').forEach(a => { a.href = a.href.replace(/wa\.me\/\d+/, "wa.me/" + waClean); });
+    }
+    return true;
+  } catch (e) { return false; }
+}
 async function cargarConfigComisiones() {
+  const fromHostinger = await cargarConfigDistribuidorasHostinger();
+  if (fromHostinger) return;
   try {
     const doc = await db.collection('admin').doc('config_comisiones').get();
     if (doc.exists) {
@@ -1733,20 +1773,22 @@ function renderInfoPrograma() {
 
   el.innerHTML = `
     <div style="margin-bottom:10px">
-      <div style="font-weight:600;margin-bottom:4px">📊 Escala de comisión (5% → 20%)</div>
+      <div style="font-weight:600;margin-bottom:4px">📊 Escala de comisión (${(tramos[1]&&tramos[1].pct)||5}% → ${(tramos[tramos.length-1]&&tramos[tramos.length-1].pct)||20}%)</div>
       <table class="tabla-info-programa">${filasComision}</table>
       <div style="margin-top:6px;color:#8a847a;font-size:11px;line-height:1.5">
-        El <b>pedido mínimo es de $70.000 COP</b>. La comisión se calcula sobre el subtotal de productos de tus <b>ventas acumuladas confirmadas del mes en curso</b> (los fletes de envío no generan comisión ni puntos) — entre más vendas en el mes, más alto sube tu porcentaje.
+        El <b>pedido mínimo es de ${fmt(window.FNC_DIST_RULES.pedido_minimo)} COP</b>. La comisión se calcula sobre el subtotal de productos de tus <b>ventas acumuladas confirmadas del mes en curso</b> (los fletes de envío no generan comisión ni puntos) — entre más vendas en el mes, más alto sube tu porcentaje.
       </div>
     </div>
     <div style="margin-bottom:10px;padding-top:10px;border-top:1px dashed #ddd8cf">
-      <div style="font-weight:600;margin-bottom:4px">🚚 Ventas a otra ciudad (Envíos Nacionales)</div>
+      <div style="font-weight:600;margin-bottom:4px">🚚 Envío a tu domicilio y Envíos Nacionales</div>
       <table class="tabla-info-programa">
-        <tr><td>$70.000 a $149.999</td><td style="font-weight:600;color:#8a6c3a">Flete $5.000 COP (cobrado a tu cliente)</td></tr>
-        <tr><td>$150.000 en adelante</td><td style="font-weight:600;color:#5a7a5c">Envío 100% GRATIS 🎉</td></tr>
+        <tr><td>A tu dirección (&lt; ${fmt(window.FNC_DIST_RULES.envio_propio_gratis_desde)})</td><td style="font-weight:600;color:#8a6c3a">Flete ${fmt(window.FNC_DIST_RULES.flete_valor)} COP</td></tr>
+        <tr><td>A tu dirección (≥ ${fmt(window.FNC_DIST_RULES.envio_propio_gratis_desde)})</td><td style="font-weight:600;color:#5a7a5c">Envío 100% GRATIS 🎉</td></tr>
+        <tr><td>Otra ciudad (&lt; ${fmt(window.FNC_DIST_RULES.envio_nacional_gratis_desde)})</td><td style="font-weight:600;color:#8a6c3a">Flete ${fmt(window.FNC_DIST_RULES.flete_valor)} COP (cobrado a tu cliente)</td></tr>
+        <tr><td>Otra ciudad (≥ ${fmt(window.FNC_DIST_RULES.envio_nacional_gratis_desde)})</td><td style="font-weight:600;color:#5a7a5c">Envío 100% GRATIS 🎉</td></tr>
       </table>
       <div style="margin-top:6px;color:#8a847a;font-size:11px;line-height:1.5">
-        El flete de $5.000 se registra como ítem del pedido para cobro al cliente; no genera comisión ni puntos.
+        El flete se registra como ítem del pedido cuando aplica; no genera comisión ni puntos.
       </div>
     </div>
     <div style="margin-bottom:10px;padding-top:10px;border-top:1px dashed #ddd8cf">
@@ -2200,19 +2242,24 @@ function renderOrderSummary() {
   let fleteItemHtml = '';
   const fleteBanner = document.getElementById('p-dest-flete-banner');
 
+  const R = window.FNC_DIST_RULES || {};
+  const thNac = Number(R.envio_nacional_gratis_desde) || 150000;
+  const thProp = Number(R.envio_propio_gratis_desde) || 100000;
+  const feeVal = R.flete_valor !== undefined ? Number(R.flete_valor) : 5000;
+  const minPed = Number(R.pedido_minimo) || 70000;
   if (esOtraCiudad && subtotalProd > 0) {
-    if (subtotalProd < 150000) {
-      flete = 5000;
+    if (subtotalProd < thNac) {
+      flete = feeVal;
       if (fleteBanner) {
         fleteBanner.style.background = '#fef3c7';
         fleteBanner.style.border = '1px solid #fde68a';
         fleteBanner.style.color = '#92400e';
-        fleteBanner.innerHTML = '🚚 <b>Flete Nacional: $5.000 COP</b> (pedidos entre $70.000 y $149.999).<br>Debes cobrar estos $5.000 a tu cliente y sumarlos al total. <i>Este valor no genera comisión ni puntos.</i>';
+        fleteBanner.innerHTML = `🚚 <b>Flete Nacional: ${fmt(feeVal)} COP</b> (pedidos menores a ${fmt(thNac)}).<br>Debes cobrar estos ${fmt(feeVal)} a tu cliente y sumarlos al total. <i>Este valor no genera comisión ni puntos.</i>`;
       }
       fleteItemHtml = `
         <div class="summary-row" style="color:#b45309;font-size:12px;font-weight:600;background:#fef3c7;padding:5px 8px;border-radius:4px;margin:4px 0">
           <span>🚚 Flete Nacional (a otra ciudad)</span>
-          <span>${fmt(5000)}</span>
+          <span>${fmt(feeVal)}</span>
         </div>`;
     } else {
       flete = 0;
@@ -2220,27 +2267,27 @@ function renderOrderSummary() {
         fleteBanner.style.background = '#dcfce7';
         fleteBanner.style.border = '1px solid #bbf7d0';
         fleteBanner.style.color = '#166534';
-        fleteBanner.innerHTML = '🎉 <b>¡Envío Nacional GRATIS!</b> Por superar $150.000 COP en productos, Frescura Natural asume el flete.';
+        fleteBanner.innerHTML = `🎉 <b>¡Envío Nacional GRATIS!</b> Por superar ${fmt(thNac)} COP en productos, Frescura Natural asume el flete.`;
       }
       fleteItemHtml = `
         <div class="summary-row" style="color:#166534;font-size:12px;font-weight:600;background:#dcfce7;padding:5px 8px;border-radius:4px;margin:4px 0">
-          <span>🎉 Envío Nacional (≥ $150.000)</span>
+          <span>🎉 Envío Nacional (≥ ${fmt(thNac)})</span>
           <span>¡GRATIS! ($0)</span>
         </div>`;
     }
   } else if (!esOtraCiudad && subtotalProd > 0) {
-    if (subtotalProd < 100000) {
-      flete = 5000;
+    if (subtotalProd < thProp) {
+      flete = feeVal;
       if (fleteBanner) {
         fleteBanner.style.background = '#fef3c7';
         fleteBanner.style.border = '1px solid #fde68a';
         fleteBanner.style.color = '#92400e';
-        fleteBanner.innerHTML = `🚚 <b>Envío a tu domicilio: $5.000 COP</b> (pedidos entre $70.000 y $99.999).<br>Te faltan <b>${fmt(100000 - subtotalProd)}</b> para obtener <b>envío GRATIS ($0)</b> desde $100.000. <i>El flete no genera comisión ni puntos.</i>`;
+        fleteBanner.innerHTML = `🚚 <b>Envío a tu domicilio: ${fmt(feeVal)} COP</b> (pedidos menores a ${fmt(thProp)}).<br>Te faltan <b>${fmt(thProp - subtotalProd)}</b> para obtener <b>envío GRATIS ($0)</b> desde ${fmt(thProp)}. <i>El flete no genera comisión ni puntos.</i>`;
       }
       fleteItemHtml = `
         <div class="summary-row" style="color:#b45309;font-size:12px;font-weight:600;background:#fef3c7;padding:5px 8px;border-radius:4px;margin:4px 0">
-          <span>🚚 Envío a tu domicilio (&lt; $100.000)</span>
-          <span>${fmt(5000)}</span>
+          <span>🚚 Envío a tu domicilio (&lt; ${fmt(thProp)})</span>
+          <span>${fmt(feeVal)}</span>
         </div>`;
     } else {
       flete = 0;
@@ -2248,11 +2295,11 @@ function renderOrderSummary() {
         fleteBanner.style.background = '#dcfce7';
         fleteBanner.style.border = '1px solid #bbf7d0';
         fleteBanner.style.color = '#166534';
-        fleteBanner.innerHTML = '🎉 <b>¡Envío GRATIS ($0) a tu domicilio!</b> Por superar $100.000 COP en productos, Frescura Natural asume el envío.';
+        fleteBanner.innerHTML = `🎉 <b>¡Envío GRATIS ($0) a tu domicilio!</b> Por superar ${fmt(thProp)} COP en productos, Frescura Natural asume el envío.`;
       }
       fleteItemHtml = `
         <div class="summary-row" style="color:#166534;font-size:12px;font-weight:600;background:#dcfce7;padding:5px 8px;border-radius:4px;margin:4px 0">
-          <span>🎉 Envío a tu domicilio (≥ $100.000)</span>
+          <span>🎉 Envío a tu domicilio (≥ ${fmt(thProp)})</span>
           <span>¡GRATIS! ($0)</span>
         </div>`;
     }
@@ -2284,8 +2331,8 @@ function renderOrderSummary() {
     const tramos = (_configComisiones && Array.isArray(_configComisiones.tramos_comision)) ? _configComisiones.tramos_comision : [];
     const sigTramo = tramos.find(t => t.monto > acumuladoProyectado);
     let tipHtml = '';
-    if (subtotalProd < 70000) {
-      tipHtml = `<div style="margin-top:8px;padding:7px 10px;border-radius:6px;background:#fef3c7;border:1px solid #fde68a;font-size:11px;color:#92400e">💡 Te faltan <b>${fmt(70000 - subtotalProd)}</b> para alcanzar el pedido mínimo de $70.000 COP.</div>`;
+    if (subtotalProd < minPed) {
+      tipHtml = `<div style="margin-top:8px;padding:7px 10px;border-radius:6px;background:#fef3c7;border:1px solid #fde68a;font-size:11px;color:#92400e">💡 Te faltan <b>${fmt(minPed - subtotalProd)}</b> para alcanzar el pedido mínimo de ${fmt(minPed)} COP.</div>`;
     } else if (sigTramo) {
       const faltaTramo = sigTramo.monto - acumuladoProyectado;
       tipHtml = `<div style="margin-top:8px;padding:7px 10px;border-radius:6px;background:#e8f0e8;border:1px solid #c6dac6;font-size:11px;color:#1b4332">📈 Acumulado proyectado del mes: <b>${fmt(acumuladoProyectado)}</b> (<b>${comActual.pct}% comisión</b>). Si sumas <b>${fmt(faltaTramo)}</b> más, subes al tramo de <b>${sigTramo.pct}%</b>.</div>`;
@@ -2322,9 +2369,11 @@ async function enviarPedido() {
   const subtotalProd = items.reduce((a,i) => a + i.subtotal, 0);
 
   // UNIFICACIÓN: Monto mínimo de pedido para distribuidores = $70.000 COP en productos
-  if (subtotalProd < 70000) {
-    showToast('⚠ El pedido mínimo para distribuidoras es de ' + fmt(70000));
-    alert('El pedido mínimo para distribuidoras es de ' + fmt(70000) + ' en productos cosméticos. Tu pedido actual suma ' + fmt(subtotalProd) + '. Por favor agrega más productos para continuar.');
+  const R = window.FNC_DIST_RULES || {};
+  const minPed = Number(R.pedido_minimo) || 70000;
+  if (subtotalProd < minPed) {
+    showToast('⚠ El pedido mínimo para distribuidoras es de ' + fmt(minPed));
+    alert('El pedido mínimo para distribuidoras es de ' + fmt(minPed) + ' en productos cosméticos. Tu pedido actual suma ' + fmt(subtotalProd) + '. Por favor agrega más productos para continuar.');
     return;
   }
 
@@ -2349,11 +2398,14 @@ async function enviarPedido() {
   }
 
   // Flete: a otra ciudad $5.000 (< $150.000) / $0 (>= $150.000); a domicilio distribuidora $5.000 (< $100.000) / $0 (>= $100.000)
+  const thNac = Number(R.envio_nacional_gratis_desde) || 150000;
+  const thProp = Number(R.envio_propio_gratis_desde) || 100000;
+  const feeVal = R.flete_valor !== undefined ? Number(R.flete_valor) : 5000;
   let flete = 0;
   if (esOtraCiudad) {
-    flete = subtotalProd < 150000 ? 5000 : 0;
+    flete = subtotalProd < thNac ? feeVal : 0;
   } else {
-    flete = subtotalProd < 100000 ? 5000 : 0;
+    flete = subtotalProd < thProp ? feeVal : 0;
   }
 
   // Ítems registrados (se incluye el flete como ítem visible para que todo quede registrado)
