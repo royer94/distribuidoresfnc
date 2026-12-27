@@ -1642,9 +1642,10 @@ async function syncCatalogoDesdeWeb() {
         ex.promo_hasta = wp.promo_hasta || null;
       } else {
         _adminDB.productos.push({
-          id: wp.id, nombre: wp.nombre, categoria: wp.categoria,
-          precio: wp.precio, stock: wp.stock, activo: true,
-          descuento_pct: wp.descuento_pct || 0,
+          id: wp.id, nombre: wp.nombre || '', categoria: wp.categoria || 'General',
+          precio: Number(wp.precio) || 0, costo: Number(wp.costo) || 0,
+          stock: Number(wp.stock) || 0, activo: true,
+          descuento_pct: Number(wp.descuento_pct) || 0,
           promo_desde: wp.promo_desde || null,
           promo_hasta: wp.promo_hasta || null
         });
@@ -2348,19 +2349,36 @@ function renderOrderSummary() {
   }
 }
 
+function _sanitizeFirestoreData(val) {
+  if (val === undefined) return null;
+  if (val === null || typeof val !== 'object') return Number.isNaN(val) ? 0 : val;
+  if (Array.isArray(val)) return val.map(_sanitizeFirestoreData);
+  const out = {};
+  Object.keys(val).forEach(k => {
+    const v = val[k];
+    if (v !== undefined) out[k] = _sanitizeFirestoreData(v);
+  });
+  return out;
+}
+
 // ── Enviar pedido con validación de mínimo de $70.000 unificado ──
 async function enviarPedido() {
   const items = Object.entries(_cart)
     .map(([id,qty]) => {
       const p = (_adminDB.productos||[]).find(x => x.id === id);
       if (!p) return null;
-      const precioEf = precioEfectivo(p);
+      const precioEf = Number(precioEfectivo(p)) || 0;
       const enPromo = productoEnPromoHoy(p);
+      const q = Number(qty) || 1;
       return {
-        id, nombre:p.nombre, cantidad:qty,
-        precio: precioEf, subtotal: precioEf*qty, costo:p.costo,
-        precio_original: p.precio,
-        descuento_pct_aplicado: enPromo ? p.descuento_pct : 0
+        id: String(id),
+        nombre: String(p.nombre || id),
+        cantidad: q,
+        precio: precioEf,
+        subtotal: precioEf * q,
+        costo: Number(p.costo) || 0,
+        precio_original: Number(p.precio) || precioEf,
+        descuento_pct_aplicado: enPromo ? (Number(p.descuento_pct) || 0) : 0
       };
     }).filter(Boolean);
 
@@ -2444,7 +2462,7 @@ async function enviarPedido() {
     const btn = document.getElementById('btn-enviar');
     btn.disabled = true; btn.textContent = 'Actualizando...';
     try {
-      await PEDIDOS_COL.doc(_editandoPedidoId).update({
+      await PEDIDOS_COL.doc(_editandoPedidoId).update(_sanitizeFirestoreData({
         items: itemsRegistrados,
         subtotal_productos: subtotalProd,
         flete: flete,
@@ -2455,10 +2473,10 @@ async function enviarPedido() {
         destinatario_ciudad: ciudadDestinoStr,
         destinatario_direccion: destDir,
         destinatario_notas: destNotas,
-        fecha: document.getElementById('p-fecha').value,
-        metodo_pago: document.getElementById('p-metodo').value,
+        fecha: document.getElementById('p-fecha').value || '',
+        metodo_pago: document.getElementById('p-metodo').value || '',
         comprobante_base64: _comprobanteBase64 || null
-      });
+      }));
       const idx = _pedidos.findIndex(p => p.id === _editandoPedidoId);
       if (idx >= 0) {
         _pedidos[idx] = {
@@ -2510,13 +2528,13 @@ async function enviarPedido() {
     const fecha = document.getElementById('p-fecha').value;
     const metodo = document.getElementById('p-metodo').value;
 
-    await PEDIDOS_COL.doc(vid).set({
+    await PEDIDOS_COL.doc(vid).set(_sanitizeFirestoreData({
       id: vid,
       num: '#' + String(consecutivo).padStart(4,'0'),
       dist_consecutivo: consecutivo,
-      dist_id:    _dist.id,
-      dist_nombre: _dist.nombre,
-      fecha,
+      dist_id:    _dist?.id || '',
+      dist_nombre: _dist?.nombre || '',
+      fecha: fecha || '',
       items: itemsRegistrados,
       subtotal_productos: subtotalProd,
       flete: flete,
@@ -2527,14 +2545,14 @@ async function enviarPedido() {
       destinatario_ciudad: ciudadDestinoStr,
       destinatario_direccion: destDir,
       destinatario_notas: destNotas,
-      metodo_pago:  metodo,
+      metodo_pago:  metodo || '',
       comprobante_base64: _comprobanteBase64 || null,
       estado_pago:  'pendiente',
       estado_envio: 'preparando',
       canal_venta:  'Distribuidora',
       creado_en:    Date.now(),
       procesado:    false
-    });
+    }));
 
     const newPedido = {
       id: vid,
